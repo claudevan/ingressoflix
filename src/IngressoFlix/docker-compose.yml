@@ -1,0 +1,92 @@
+services:
+  # ── API ──────────────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: IngressoFlix/Dockerfile
+    container_name: ingressoflix-api
+    ports:
+      - "5001:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__Postgres=Host=postgres;Port=5432;Database=ingressoflix;Username=ingressoflix;Password=ingressoflix123
+      - ConnectionStrings__Redis=redis:6379
+      - Observability__OtlpEndpoint=http://jaeger:4317
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [ingressoflix]
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: ingressoflix-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: ingressoflix
+      POSTGRES_USER: ingressoflix
+      POSTGRES_PASSWORD: ingressoflix123
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ingressoflix -d ingressoflix"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [ingressoflix]
+
+  # ── Redis ─────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: ingressoflix-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [ingressoflix]
+
+  # ── Jaeger (Tracing) ──────────────────────────────────────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: ingressoflix-jaeger
+    ports:
+      - "16686:16686"   # UI
+      - "4317:4317"     # OTLP gRPC
+      - "4318:4318"     # OTLP HTTP
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    networks: [ingressoflix]
+
+  # ── LocalStack (AWS simulado) ─────────────────────────────────────────────────
+  localstack:
+    image: localstack/localstack:3.8
+    container_name: ingressoflix-localstack
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: s3,sqs,sns,secretsmanager
+      DEFAULT_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    volumes:
+      - localstack_data:/var/lib/localstack
+      - ./docker/localstack/init-aws.sh:/etc/localstack/init/ready.d/init-aws.sh
+    networks: [ingressoflix]
+
+volumes:
+  postgres_data:
+  localstack_data:
+
+networks:
+  ingressoflix:
+    driver: bridge
+
